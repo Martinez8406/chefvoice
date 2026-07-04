@@ -1,0 +1,7 @@
+{
+  "name": "ChefVoice - Inteligentny Asystent Kucharza",
+  "description": "Aplikacja dla kucharzy umożliwiająca tworzenie głosowych notatek, alertów i list zakupów bez użycia rąk, wykorzystująca technologię Gemini Live.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
