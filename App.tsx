@@ -57,6 +57,7 @@ const App: React.FC = () => {
   };
 
   const [volume, setVolume] = useState(0);
+  const [frequencyBands, setFrequencyBands] = useState<number[]>(() => new Array(28).fill(0));
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -264,13 +265,35 @@ const App: React.FC = () => {
       audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
       const source = audioContextRef.current.createMediaStreamSource(stream);
       analyserRef.current = audioContextRef.current.createAnalyser();
+      analyserRef.current.fftSize = 512;
+      analyserRef.current.smoothingTimeConstant = 0.72;
       source.connect(analyserRef.current);
+
+      const bandCount = 28;
 
       const updateVolume = () => {
         if (!analyserRef.current) return;
-        const data = new Uint8Array(analyserRef.current.frequencyBinCount);
+        const bufferLength = analyserRef.current.frequencyBinCount;
+        const data = new Uint8Array(bufferLength);
         analyserRef.current.getByteFrequencyData(data);
-        setVolume(data.reduce((a, b) => a + b) / data.length / 128);
+
+        const bands: number[] = [];
+        const voiceRange = Math.floor(bufferLength * 0.75);
+
+        for (let i = 0; i < bandCount; i++) {
+          const start = Math.floor((i / bandCount) * voiceRange);
+          const end = Math.max(start + 1, Math.floor(((i + 1) / bandCount) * voiceRange));
+          let sum = 0;
+          for (let j = start; j < end; j++) sum += data[j];
+          bands.push(sum / (end - start) / 255);
+        }
+
+        const peak = Math.max(...bands);
+        const avg = bands.reduce((a, b) => a + b, 0) / bands.length;
+        const amplified = Math.min(1, Math.pow(Math.max(peak, avg * 1.15), 0.8) * 2.2);
+
+        setVolume(amplified);
+        setFrequencyBands(bands.map((b) => Math.min(1, Math.pow(b, 0.85) * 2.8)));
         animationFrameRef.current = requestAnimationFrame(updateVolume);
       };
 
@@ -288,6 +311,7 @@ const App: React.FC = () => {
     if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     audioContextRef.current?.close();
     setVolume(0);
+    setFrequencyBands(new Array(28).fill(0));
   };
 
   const logout = async () => {
@@ -353,7 +377,15 @@ const App: React.FC = () => {
         </div>
       )}
       
-      {state.isRecording && <RecordingOverlay status={state.status} lang={state.language} volume={volume} onStop={stopRecording} />}
+      {state.isRecording && (
+        <RecordingOverlay
+          status={state.status}
+          lang={state.language}
+          volume={volume}
+          frequencyBands={frequencyBands}
+          onStop={stopRecording}
+        />
+      )}
     </div>
   );
 };
