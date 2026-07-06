@@ -1,21 +1,25 @@
 import React, { useState } from 'react';
 import { TabConfig, Language } from '../types';
 import { translations, getTabTitle } from '../translations';
+import { getLocalizedText, isCustomTabId } from '../utils/localization';
 
 interface SettingsPanelProps {
   tabs: TabConfig[];
   onUpdateTabs: (newTabs: TabConfig[]) => void;
+  onTranslateTab: (tab: TabConfig, sourceLang: Language) => Promise<TabConfig>;
   lang: Language;
   onBack: () => void;
 }
 
-const SettingsPanel: React.FC<SettingsPanelProps> = ({ tabs, onUpdateTabs, lang, onBack }) => {
+const SettingsPanel: React.FC<SettingsPanelProps> = ({ tabs, onUpdateTabs, onTranslateTab, lang, onBack }) => {
   const t = translations[lang];
 
-  // State for the "Add New Tab" form
   const [newTitle, setNewTitle] = useState('');
   const [newColor, setNewColor] = useState<TabConfig['color']>('blue');
   const [newIcon, setNewIcon] = useState<TabConfig['iconName']>('custom');
+  const [isSavingTab, setIsSavingTab] = useState(false);
+  const [translatingTabId, setTranslatingTabId] = useState<string | null>(null);
+  const [editingTitles, setEditingTitles] = useState<Record<string, string>>({});
 
   // Form colors & icons options
   const colorOptions: TabConfig['color'][] = ['blue', 'rose', 'amber', 'indigo', 'emerald', 'purple', 'cyan', 'orange'];
@@ -32,9 +36,18 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ tabs, onUpdateTabs, lang,
     orange: 'bg-orange-500 border-orange-400'
   };
 
-  const handleUpdateTabTitle = (id: string, title: string) => {
-    const updated = tabs.map(tab => (tab.id === id ? { ...tab, title } : tab));
-    onUpdateTabs(updated);
+  const handleUpdateTabTitle = async (id: string, title: string) => {
+    const tab = tabs.find((item) => item.id === id);
+    if (!tab || !isCustomTabId(id) || !title.trim()) return;
+
+    setTranslatingTabId(id);
+    try {
+      const translated = await onTranslateTab({ ...tab, title: title.trim() }, lang);
+      const updated = tabs.map((item) => (item.id === id ? translated : item));
+      onUpdateTabs(updated);
+    } finally {
+      setTranslatingTabId(null);
+    }
   };
 
   const handleUpdateTabColor = (id: string, color: TabConfig['color']) => {
@@ -59,22 +72,34 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ tabs, onUpdateTabs, lang,
     }
   };
 
-  const handleAddTab = (e: React.FormEvent) => {
+  const handleAddTab = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim() || isSavingTab) return;
 
-    const newTab: TabConfig = {
-      id: `CUSTOM_${Date.now()}`,
-      title: newTitle.trim(),
-      iconName: newIcon,
-      color: newColor,
-      isVisible: true
-    };
+    setIsSavingTab(true);
+    try {
+      const draftTab: TabConfig = {
+        id: `CUSTOM_${Date.now()}`,
+        title: newTitle.trim(),
+        iconName: newIcon,
+        color: newColor,
+        isVisible: true,
+      };
 
-    onUpdateTabs([...tabs, newTab]);
-    setNewTitle('');
-    setNewColor('blue');
-    setNewIcon('custom');
+      const translatedTab = await onTranslateTab(draftTab, lang);
+      onUpdateTabs([...tabs, translatedTab]);
+      setNewTitle('');
+      setNewColor('blue');
+      setNewIcon('custom');
+    } finally {
+      setIsSavingTab(false);
+    }
+  };
+
+  const getEditableTabTitle = (tab: TabConfig) => {
+    if (editingTitles[tab.id] !== undefined) return editingTitles[tab.id];
+    if (isCustomTabId(tab.id)) return getLocalizedText(tab.title, lang);
+    return getTabTitle(tab, lang);
   };
 
   return (
@@ -135,10 +160,27 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ tabs, onUpdateTabs, lang,
 
                 <input 
                   type="text"
-                  value={getTabTitle(tab, lang)}
-                  onChange={(e) => handleUpdateTabTitle(tab.id, e.target.value)}
-                  className="bg-slate-950 border border-slate-800 text-white font-bold text-base px-3 py-2 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none flex-1 max-w-xs"
-                  placeholder="Nazwa zakładki"
+                  value={getEditableTabTitle(tab)}
+                  readOnly={!isCustomTabId(tab.id)}
+                  onChange={(e) => {
+                    if (!isCustomTabId(tab.id)) return;
+                    setEditingTitles((prev) => ({ ...prev, [tab.id]: e.target.value }));
+                  }}
+                  onBlur={() => {
+                    if (!isCustomTabId(tab.id)) return;
+                    const draft = editingTitles[tab.id];
+                    if (draft !== undefined) {
+                      void handleUpdateTabTitle(tab.id, draft);
+                      setEditingTitles((prev) => {
+                        const next = { ...prev };
+                        delete next[tab.id];
+                        return next;
+                      });
+                    }
+                  }}
+                  className="bg-slate-950 border border-slate-800 text-white font-bold text-base px-3 py-2 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none flex-1 max-w-xs disabled:opacity-60"
+                  placeholder={t.settingsTabTitleLabel}
+                  disabled={translatingTabId === tab.id}
                 />
 
                 <span className="text-xs text-slate-500 font-mono select-none">({tab.id})</span>
@@ -243,12 +285,13 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ tabs, onUpdateTabs, lang,
           {/* Submit button */}
           <button
             type="submit"
-            className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold h-[46px] px-6 rounded-xl shadow-lg hover:shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
+            disabled={isSavingTab}
+            className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold h-[46px] px-6 rounded-xl shadow-lg hover:shadow-emerald-500/20 transition-all flex items-center justify-center gap-2"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" clipRule="evenodd" />
             </svg>
-            <span>{t.saveButton}</span>
+            <span>{isSavingTab ? '...' : t.saveButton}</span>
           </button>
         </form>
       </div>

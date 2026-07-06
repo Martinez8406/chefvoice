@@ -2,7 +2,6 @@
 import React from 'react';
 import { Language } from '../types';
 import { translations } from '../translations';
-import Logo from './Logo';
 
 interface HeaderProps {
   status: string;
@@ -16,7 +15,6 @@ interface HeaderProps {
   onToggleAdmin: () => void;
   onToggleHistory: () => void;
   onToggleSettings: () => void;
-  onGoHome: () => void;
 }
 
 const Header: React.FC<HeaderProps> = ({ 
@@ -30,8 +28,7 @@ const Header: React.FC<HeaderProps> = ({
   isSettingsView,
   onToggleAdmin, 
   onToggleHistory,
-  onToggleSettings,
-  onGoHome
+  onToggleSettings
 }) => {
   const t = translations[currentLang];
 
@@ -56,14 +53,7 @@ const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="bg-slate-800 border-b border-slate-700 px-4 py-2 flex flex-wrap items-center justify-between sticky top-0 z-10 shadow-lg gap-4">
-      <div 
-        className="flex items-center cursor-pointer hover:opacity-80 transition-opacity" 
-        onClick={onGoHome}
-      >
-        <Logo size="sm" showText={true} />
-      </div>
- 
+    <header className="bg-slate-800 border-b border-slate-700 px-4 py-2 flex flex-wrap items-center justify-end sticky top-0 z-10 shadow-lg gap-4">
       <div className="flex items-center space-x-3">
         <button
             onClick={onToggleHistory}

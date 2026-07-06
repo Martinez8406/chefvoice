@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { KitchenNote, NoteType, Language } from '../types';
 import { translations } from '../translations';
+import { getLocalizedText, localizedTextMatches } from '../utils/localization';
 
 interface HistoryViewProps {
   history: KitchenNote[];
@@ -15,8 +16,8 @@ const HistoryView: React.FC<HistoryViewProps> = ({ history, lang }) => {
 
   const filteredHistory = history
     .filter(n => filter === 'ALL' || n.type === filter)
-    .filter(n => n.content.toLowerCase().includes(search.toLowerCase()) || 
-                 (n.metadata?.item && n.metadata.item.toLowerCase().includes(search.toLowerCase())))
+    .filter(n => localizedTextMatches(n.content, search) ||
+                 (n.metadata?.item && localizedTextMatches(n.metadata.item, search)))
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   const getIcon = (type: NoteType) => {
@@ -107,7 +108,7 @@ const HistoryView: React.FC<HistoryViewProps> = ({ history, lang }) => {
                          • {new Date(note.timestamp).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                     </span>
                 </div>
-                <p className="text-white font-medium text-lg capitalize leading-tight">{note.content}</p>
+                <p className="text-white font-medium text-lg capitalize leading-tight">{getLocalizedText(note.content, lang)}</p>
                 {note.metadata?.quantity && (
                     <div className="mt-2 text-amber-400 text-sm font-bold">
                         {t.quantityLabel} {note.metadata.quantity}
@@ -115,7 +116,7 @@ const HistoryView: React.FC<HistoryViewProps> = ({ history, lang }) => {
                 )}
                 {note.metadata?.reason && (
                     <div className="mt-1 text-slate-500 text-xs italic">
-                        {t.reasonLabel} {note.metadata.reason}
+                        {t.reasonLabel} {getLocalizedText(note.metadata.reason, lang)}
                     </div>
                 )}
               </div>

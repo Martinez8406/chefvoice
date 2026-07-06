@@ -1,5 +1,6 @@
 import { FunctionDeclaration, Type } from '@google/genai';
-import { Language, TabConfig } from '../types';
+import { Language, NewKitchenNote, NoteType, TabConfig } from '../types';
+import { getTabTitleVariants, isCustomTabId } from './localization';
 import { getTabTitle, translations } from '../translations';
 
 const BUILT_IN_FUNCTIONS: FunctionDeclaration[] = [
@@ -64,7 +65,7 @@ const BUILT_IN_FUNCTIONS: FunctionDeclaration[] = [
   }
 ];
 
-export const isCustomTab = (tab: TabConfig): boolean => tab.id.startsWith('CUSTOM_');
+export const isCustomTab = (tab: TabConfig): boolean => isCustomTabId(tab.id);
 
 const normalizeTabName = (value: string): string =>
   value
@@ -86,9 +87,14 @@ export const findCustomTabByName = (
   const customTabs = getCustomTabs(tabs);
 
   return customTabs.find(tab => {
-    const title = normalizeTabName(getTabTitle(tab, lang));
-    const rawTitle = normalizeTabName(tab.title);
-    return title === search || rawTitle === search || title.includes(search) || search.includes(title);
+    const variants = getTabTitleVariants(tab).map(normalizeTabName);
+    const displayTitle = normalizeTabName(getTabTitle(tab, lang));
+    return variants.some((variant) =>
+      variant === search ||
+      displayTitle === search ||
+      variant.includes(search) ||
+      search.includes(variant)
+    );
   });
 };
 
@@ -153,4 +159,57 @@ export const buildSystemInstruction = (lang: Language, tabs: TabConfig[]): strin
     .join('\n');
 
   return `${base}\n${customTabsInstruction[lang](lines)}`;
+};
+
+export function mapFunctionCallToNote(
+  name: string,
+  args: Record<string, string | undefined>,
+  tabs: TabConfig[],
+  lang: Language,
+): NewKitchenNote | null {
+  switch (name) {
+    case 'createAlert':
+      return {
+        type: NoteType.ALERT,
+        content: args.message || '',
+        metadata: {
+          severity: args.severity as 'low' | 'medium' | 'high' | undefined,
+        },
+      };
+    case 'recordWaste':
+      return {
+        type: NoteType.WASTE,
+        content: args.item || '',
+        metadata: { quantity: args.quantity, reason: args.reason },
+      };
+    case 'addToOrderList':
+      return {
+        type: NoteType.ORDER,
+        content: args.item || '',
+        metadata: { item: args.item, quantity: args.quantity },
+      };
+    case 'addToProductionPlan':
+      return {
+        type: NoteType.PRODUCTION,
+        content: args.task || '',
+      };
+    case 'addToTomorrowPlan':
+      return {
+        type: NoteType.TOMORROW,
+        content: args.task || '',
+      };
+    case 'addToCustomTab': {
+      const matchedTab = findCustomTabByName(tabs, args.tabName, lang);
+      if (!matchedTab) return null;
+      const metadata: NewKitchenNote['metadata'] = {};
+      if (args.quantity) metadata.quantity = args.quantity;
+      return {
+        type: matchedTab.id,
+        content: args.content || '',
+        metadata,
+      };
+    }
+    default:
+      return null;
+  }
 };

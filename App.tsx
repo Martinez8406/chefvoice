@@ -1,10 +1,12 @@
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { GoogleGenAI } from '@google/genai';
 import { supabase, isSupabaseConfigured } from './utils/supabase';
-import { NoteType, KitchenNote, AppState, Language, TabConfig } from './types';
+import { KitchenNote, AppState, Language, TabConfig, NewKitchenNote } from './types';
 import { translations } from './translations';
-import { buildVoiceFunctions, buildSystemInstruction, findCustomTabByName } from './utils/voiceTools';
+import { mapFunctionCallToNote } from './utils/voiceTools';
+import { migrateNotes, migrateTabConfig, sourceOnlyLocalizedText } from './utils/localization';
+import { translateNotesBatch, translateText } from './utils/translate';
+import { categorizeTranscript, transcribeAudio } from './utils/voiceProcess';
 
 // UI Components
 import Dashboard from './components/Dashboard';
@@ -38,7 +40,7 @@ const App: React.FC = () => {
     const saved = localStorage.getItem('chefvoice_tabs_config');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        return JSON.parse(saved).map(migrateTabConfig);
       } catch (e) {
         console.error("Failed to parse saved tabs:", e);
       }
@@ -51,9 +53,19 @@ const App: React.FC = () => {
     ];
   });
 
-  const handleUpdateTabs = (newTabs: TabConfig[]) => {
-    setTabs(newTabs);
-    localStorage.setItem('chefvoice_tabs_config', JSON.stringify(newTabs));
+  const handleUpdateTabs = async (newTabs: TabConfig[]) => {
+    const migrated = newTabs.map(migrateTabConfig);
+    setTabs(migrated);
+    localStorage.setItem('chefvoice_tabs_config', JSON.stringify(migrated));
+  };
+
+  const translateAndSaveTab = async (tab: TabConfig, sourceLang: Language): Promise<TabConfig> => {
+    if (!tab.id.startsWith('CUSTOM_') || typeof tab.title === 'object') {
+      return tab;
+    }
+
+    const title = await translateText(tab.title, sourceLang);
+    return { ...tab, title };
   };
 
   const [volume, setVolume] = useState(0);
@@ -111,7 +123,7 @@ const App: React.FC = () => {
           .order('timestamp', { ascending: false });
         
         if (error) throw error;
-        if (data) setState(prev => ({ ...prev, notes: data, history: data }));
+        if (data) setState(prev => ({ ...prev, notes: migrateNotes(data), history: migrateNotes(data) }));
       } catch (err) {
         console.error("Fetch failed, falling back to local:", err);
         loadLocalNotes();
@@ -123,43 +135,155 @@ const App: React.FC = () => {
 
   const loadLocalNotes = () => {
     const local = localStorage.getItem(STORAGE_KEY);
-    const data = local ? JSON.parse(local) : [];
+    const data = local ? migrateNotes(JSON.parse(local)) : [];
     setState(prev => ({ ...prev, notes: data, history: data }));
   };
 
-  const addNote = useCallback(async (note: Omit<KitchenNote, 'id' | 'timestamp'>) => {
-    const timestamp = new Date().toISOString();
-    const id = crypto.randomUUID();
-    const newNote = { ...note, id, timestamp };
+  const createPlaceholderNote = (note: NewKitchenNote, sourceLang: Language): KitchenNote => ({
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    type: note.type,
+    sourceLang,
+    content: sourceOnlyLocalizedText(note.content, sourceLang),
+    metadata: note.metadata
+      ? {
+          ...note.metadata,
+          item: note.metadata.item ? sourceOnlyLocalizedText(note.metadata.item, sourceLang) : undefined,
+          reason: note.metadata.reason ? sourceOnlyLocalizedText(note.metadata.reason, sourceLang) : undefined,
+        }
+      : undefined,
+  });
+
+  const persistNotesLocally = (notesToAdd: KitchenNote[]) => {
+    setState((prev) => {
+      const updated = [...notesToAdd, ...prev.notes];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      return {
+        ...prev,
+        notes: updated,
+        history: [...notesToAdd, ...prev.history],
+      };
+    });
+  };
+
+  const persistNotesToSupabase = async (notesToAdd: KitchenNote[]) => {
+    if (!isSupabaseConfigured) return;
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const { data, error } = await supabase
+        .from('notes')
+        .insert(notesToAdd.map((note) => ({ ...note, user_id: user.id })))
+        .select();
+
+      if (error) throw error;
+      if (data?.length) {
+        const saved = migrateNotes(data);
+        setState((prev) => ({
+          ...prev,
+          notes: [...saved, ...prev.notes.filter((note) => !saved.some((s) => s.id === note.id))],
+          history: [...saved, ...prev.history.filter((note) => !saved.some((s) => s.id === note.id))],
+        }));
+      }
+    } catch (err) {
+      console.error('Supabase Save Error:', err);
+    }
+  };
+
+  const persistNotes = (notesToAdd: KitchenNote[]) => {
+    persistNotesLocally(notesToAdd);
+    void persistNotesToSupabase(notesToAdd);
+  };
+
+  const updateNote = useCallback(async (id: string, patch: Partial<KitchenNote>) => {
+    setState((prev) => {
+      const applyPatch = (note: KitchenNote) => (note.id === id ? { ...note, ...patch } : note);
+      const notes = prev.notes.map(applyPatch);
+      const history = prev.history.map(applyPatch);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+      return { ...prev, notes, history };
+    });
 
     if (isSupabaseConfigured) {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const { data, error } = await supabase
-            .from('notes')
-            .insert([{ ...newNote, user_id: user.id }])
-            .select()
-            .single();
-          
-          if (error) throw error;
-          if (data) {
-            setState(prev => ({ ...prev, notes: [data, ...prev.notes], history: [data, ...prev.history] }));
-            return;
-          }
-        }
+        const { error } = await supabase.from('notes').update(patch).eq('id', id);
+        if (error) throw error;
       } catch (err) {
-        console.error("Supabase Save Error:", err);
+        console.error('Supabase Update Error:', err);
       }
     }
-
-    // Local Fallback
-    setState(prev => {
-      const updated = [newNote, ...prev.notes];
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      return { ...prev, notes: updated, history: updated };
-    });
   }, []);
+
+  const translateNotesInBackground = (
+    savedNotes: KitchenNote[],
+    inputs: NewKitchenNote[],
+    sourceLang: Language,
+  ) => {
+    void (async () => {
+      const results = await translateNotesBatch(
+        savedNotes.map((saved, index) => ({
+          noteId: saved.id,
+          content: inputs[index].content,
+          item: inputs[index].metadata?.item,
+          reason: inputs[index].metadata?.reason,
+        })),
+        sourceLang,
+      );
+
+      await Promise.all(results.map(async (result) => {
+        const index = savedNotes.findIndex((note) => note.id === result.noteId);
+        const input = inputs[index];
+        if (!input) return;
+
+        await updateNote(result.noteId, {
+          content: result.content,
+          metadata: input.metadata
+            ? {
+                ...input.metadata,
+                item: result.item ?? (input.metadata.item ? sourceOnlyLocalizedText(input.metadata.item, sourceLang) : undefined),
+                reason: result.reason ?? (input.metadata.reason ? sourceOnlyLocalizedText(input.metadata.reason, sourceLang) : undefined),
+              }
+            : undefined,
+        });
+      }));
+    })();
+  };
+
+  const editNote = useCallback((id: string, input: NewKitchenNote, sourceLang: Language) => {
+    const patch: Partial<KitchenNote> = {
+      sourceLang,
+      content: sourceOnlyLocalizedText(input.content, sourceLang),
+      metadata: input.metadata
+        ? {
+            ...input.metadata,
+            item: input.metadata.item
+              ? sourceOnlyLocalizedText(input.metadata.item, sourceLang)
+              : undefined,
+            reason: input.metadata.reason
+              ? sourceOnlyLocalizedText(input.metadata.reason, sourceLang)
+              : undefined,
+          }
+        : undefined,
+    };
+
+    void updateNote(id, patch);
+    translateNotesInBackground([{ id } as KitchenNote], [input], sourceLang);
+  }, [updateNote]);
+
+  const addNote = useCallback((note: NewKitchenNote, sourceLang: Language) => {
+    const saved = createPlaceholderNote(note, sourceLang);
+    persistNotes([saved]);
+    translateNotesInBackground([saved], [note], sourceLang);
+  }, [updateNote]);
+
+  const addNotes = useCallback((notes: NewKitchenNote[], sourceLang: Language) => {
+    if (notes.length === 0) return;
+    const saved = notes.map((note) => createPlaceholderNote(note, sourceLang));
+    persistNotes(saved);
+    translateNotesInBackground(saved, notes, sourceLang);
+  }, [updateNote]);
 
   const deleteNote = useCallback(async (id: string) => {
     if (isSupabaseConfigured) {
@@ -178,74 +302,50 @@ const App: React.FC = () => {
     });
   }, []);
 
-  const handleFunctionCall = useCallback((name: string, args: any) => {
-    switch (name) {
-      case 'createAlert':
-        addNote({ type: NoteType.ALERT, content: args.message, metadata: { severity: args.severity } });
-        return "OK";
-      case 'recordWaste':
-        addNote({ type: NoteType.WASTE, content: args.item, metadata: { quantity: args.quantity, reason: args.reason } });
-        return "OK";
-      case 'addToOrderList':
-        addNote({ type: NoteType.ORDER, content: args.item, metadata: { item: args.item, quantity: args.quantity } });
-        return "OK";
-      case 'addToProductionPlan':
-        addNote({ type: NoteType.PRODUCTION, content: args.task });
-        return "OK";
-      case 'addToTomorrowPlan':
-        addNote({ type: NoteType.TOMORROW, content: args.task });
-        return "OK";
-      case 'addToCustomTab': {
-        const matchedTab = findCustomTabByName(tabs, args.tabName, state.language);
-        if (!matchedTab) {
-          console.warn('Unknown custom tab:', args.tabName);
-          return "ERR";
+  const processVoiceInBackground = (
+    transcript: string,
+    lang: Language,
+    currentTabs: TabConfig[],
+  ) => {
+    void (async () => {
+      setState((prev) => ({ ...prev, status: 'processing' }));
+      try {
+        const functionCalls = await categorizeTranscript(transcript, lang, currentTabs);
+        const newNotes = functionCalls
+          .map((fc) => mapFunctionCallToNote(fc.name, fc.args, currentTabs, lang))
+          .filter((note): note is NewKitchenNote => !!note?.content?.trim());
+
+        if (newNotes.length > 0) {
+          addNotes(newNotes, lang);
         }
-        const metadata: KitchenNote['metadata'] = {};
-        if (args.quantity) metadata.quantity = args.quantity;
-        addNote({ type: matchedTab.id, content: args.content, metadata });
-        return "OK";
+      } catch (err) {
+        console.error('Voice categorization error:', err);
+        setState((prev) => ({ ...prev, status: 'error' }));
+        setTimeout(() => setState((p) => ({ ...p, status: 'idle' })), 2000);
+        return;
       }
-      default:
-        return "ERR";
-    }
-  }, [addNote, tabs, state.language]);
+
+      setState((prev) => ({ ...prev, status: 'idle' }));
+    })();
+  };
 
   const processAudio = async (audioBlob: Blob) => {
-    setState(prev => ({ ...prev, status: 'processing' }));
+    const lang = state.language;
+    const currentTabs = tabs;
+
+    setState((prev) => ({ ...prev, status: 'processing' }));
     try {
-      const reader = new FileReader();
-      const base64Promise = new Promise<string>((resolve) => {
-        reader.onloadend = () => resolve((reader.result as string).split(',')[1]);
-      });
-      reader.readAsDataURL(audioBlob);
-      const base64Audio = await base64Promise;
+      const transcript = await transcribeAudio(audioBlob, lang);
 
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || '' });
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.5-flash',
-        contents: [{
-            parts: [
-              { inlineData: { mimeType: audioBlob.type, data: base64Audio } },
-              { text: "Przetwórz komendy kucharza." }
-            ]
-        }],
-        config: {
-          systemInstruction: buildSystemInstruction(state.language, tabs),
-          tools: [{ functionDeclarations: buildVoiceFunctions(tabs, state.language) }]
-        }
-      });
+      setState((prev) => ({ ...prev, status: 'idle', isRecording: false }));
 
-      if (response.functionCalls) {
-        for (const fc of response.functionCalls) {
-          handleFunctionCall(fc.name, fc.args);
-        }
+      if (transcript) {
+        processVoiceInBackground(transcript, lang, currentTabs);
       }
-      setState(prev => ({ ...prev, status: 'idle', isRecording: false }));
     } catch (err) {
-      console.error("Processing error:", err);
-      setState(prev => ({ ...prev, status: 'error' }));
-      setTimeout(() => setState(p => ({ ...p, status: 'idle', isRecording: false })), 2000);
+      console.error('Transcription error:', err);
+      setState((prev) => ({ ...prev, status: 'error', isRecording: false }));
+      setTimeout(() => setState((p) => ({ ...p, status: 'idle' })), 2000);
     }
   };
 
@@ -350,7 +450,6 @@ const App: React.FC = () => {
         onToggleAdmin={() => setState(p => ({...p, isAdminView: !p.isAdminView, isHistoryView: false, isSettingsView: false}))}
         onToggleHistory={() => setState(p => ({...p, isHistoryView: !p.isHistoryView, isAdminView: false, isSettingsView: false}))}
         onToggleSettings={() => setState(p => ({...p, isSettingsView: !p.isSettingsView, isHistoryView: false, isAdminView: false}))}
-        onGoHome={() => setState(p => ({...p, isAdminView: false, isHistoryView: false, isSettingsView: false}))}
       />
       <main className="flex-1 p-4 md:p-8 overflow-y-auto">
         {state.isAdminView ? (
@@ -358,9 +457,15 @@ const App: React.FC = () => {
         ) : state.isHistoryView ? (
           <HistoryView history={state.history} lang={state.language} />
         ) : state.isSettingsView ? (
-          <SettingsPanel tabs={tabs} onUpdateTabs={handleUpdateTabs} lang={state.language} onBack={() => setState(p => ({...p, isSettingsView: false}))} />
+          <SettingsPanel
+            tabs={tabs}
+            onUpdateTabs={handleUpdateTabs}
+            onTranslateTab={translateAndSaveTab}
+            lang={state.language}
+            onBack={() => setState(p => ({...p, isSettingsView: false}))}
+          />
         ) : (
-          <Dashboard notes={state.notes} onDeleteNote={deleteNote} onAddNote={addNote} lang={state.language} tabs={tabs} />
+          <Dashboard notes={state.notes} onDeleteNote={deleteNote} onAddNote={addNote} onEditNote={editNote} lang={state.language} tabs={tabs} />
         )}
       </main>
       

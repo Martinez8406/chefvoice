@@ -9,9 +9,11 @@ export enum NoteType {
 
 export type Language = 'pl' | 'en' | 'ua';
 
+export type LocalizedText = Record<Language, string>;
+
 export interface TabConfig {
   id: string;
-  title: string;
+  title: string | LocalizedText;
   iconName: 'alert' | 'tomorrow' | 'waste' | 'order' | 'production' | 'custom';
   color: 'blue' | 'rose' | 'amber' | 'indigo' | 'emerald' | 'purple' | 'cyan' | 'orange';
   isVisible: boolean;
@@ -20,15 +22,27 @@ export interface TabConfig {
 export interface KitchenNote {
   id: string;
   type: NoteType | string;
-  content: string;
+  content: LocalizedText;
+  sourceLang?: Language;
   timestamp: Date | string;
+  metadata?: {
+    severity?: 'low' | 'medium' | 'high';
+    quantity?: string;
+    item?: LocalizedText | string;
+    reason?: LocalizedText | string;
+  };
+}
+
+export type NewKitchenNote = {
+  type: NoteType | string;
+  content: string;
   metadata?: {
     severity?: 'low' | 'medium' | 'high';
     quantity?: string;
     item?: string;
     reason?: string;
   };
-}
+};
 
 export interface AppState {
   notes: KitchenNote[];

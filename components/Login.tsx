@@ -3,7 +3,6 @@ import React, { useState } from 'react';
 import { supabase, isSupabaseConfigured, getSupabaseDiagnostics } from '../utils/supabase';
 import { Language } from '../types';
 import { translations } from '../translations';
-import Logo from './Logo';
 
 interface LoginProps {
   lang: Language;
@@ -60,7 +59,6 @@ const Login: React.FC<LoginProps> = ({ lang, onLangChange, onDemoLogin }) => {
 
       <div className="max-w-md w-full z-10">
         <div className="text-center mb-8">
-          <Logo size="lg" className="mb-4" />
           <p className="text-slate-400">{isRegistering ? t.registerSubtitle : t.loginSubtitle}</p>
         </div>
 

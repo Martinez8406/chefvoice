@@ -1,5 +1,6 @@
 
-import { Language } from './types';
+import { Language, LocalizedText } from './types';
+import { getLocalizedText } from './utils/localization';
 
 export const translations = {
   pl: {
@@ -66,6 +67,7 @@ export const translations = {
     manualReasonPlaceholder: 'Powód (np. spalone)',
     saveButton: 'Zapisz',
     cancelButton: 'Anuluj',
+    editButton: 'Edytuj',
     systemInstruction: `Jesteś "ChefVoice" – pasywnym asystentem kuchennym. 
 
 TWOJE ZADANIE: Otrzymasz całe nagranie dźwiękowe kucharza. Zidentyfikuj w nim wszystkie komendy i dla każdej z nich wywołaj odpowiednią funkcję.
@@ -147,6 +149,7 @@ ZASADY:
     manualReasonPlaceholder: 'Reason (e.g. burnt)',
     saveButton: 'Save',
     cancelButton: 'Cancel',
+    editButton: 'Edit',
     systemInstruction: `You are "ChefVoice". Process the provided audio and trigger functions for detection. 
 1. Consumption/Usage tasks -> addToProductionPlan
 2. Current tasks/To do -> createAlert
@@ -219,6 +222,7 @@ DO NOT ask questions.`
     manualReasonPlaceholder: 'Причина (напр. згоріло)',
     saveButton: 'Зберегти',
     cancelButton: 'Скасувати',
+    editButton: 'Редагувати',
     systemInstruction: `Ви "ChefVoice". Обробіть аудіо та виконайте функції. 
 1. Використання / Споживання -> addToProductionPlan
 2. Поточні завдання / Треба зробити -> createAlert
@@ -236,9 +240,13 @@ const defaultTitles: Record<string, string[]> = {
   PRODUCTION: ['Zamówić', 'Consumption', 'Споживання', 'columnProduction']
 };
 
-export const getTabTitle = (tab: { id: string; title: string }, lang: Language): string => {
+export const getTabTitle = (tab: { id: string; title: string | LocalizedText }, lang: Language): string => {
   const t = translations[lang];
-  if (!t) return tab.title;
+  if (!t) return typeof tab.title === 'string' ? tab.title : getLocalizedText(tab.title, lang);
+
+  if (typeof tab.title === 'object') {
+    return getLocalizedText(tab.title, lang);
+  }
 
   const defaults = defaultTitles[tab.id];
   if (defaults && (!tab.title || defaults.includes(tab.title) || tab.title === tab.id)) {

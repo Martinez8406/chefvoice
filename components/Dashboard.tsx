@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { KitchenNote, NoteType, Language, TabConfig } from '../types';
+import { KitchenNote, NoteType, Language, TabConfig, NewKitchenNote } from '../types';
 import { translations, getTabTitle } from '../translations';
+import { getLocalizedText } from '../utils/localization';
 
 interface DashboardProps {
   notes: KitchenNote[];
   onDeleteNote: (id: string) => void;
-  onAddNote: (note: Omit<KitchenNote, 'id' | 'timestamp'>) => void;
+  onAddNote: (note: NewKitchenNote, sourceLang: Language) => Promise<void>;
+  onEditNote: (id: string, note: NewKitchenNote, sourceLang: Language) => void;
   lang: Language;
   tabs: TabConfig[];
 }
@@ -21,7 +23,7 @@ const colorStyles: Record<string, { border: string; bg: string; text: string }> 
   orange: { border: 'border-orange-500/50 bg-orange-500/10', text: 'text-orange-400', bg: 'bg-orange-500' },
 };
 
-const Dashboard: React.FC<DashboardProps> = ({ notes, onDeleteNote, onAddNote, lang, tabs }) => {
+const Dashboard: React.FC<DashboardProps> = ({ notes, onDeleteNote, onAddNote, onEditNote, lang, tabs }) => {
   const visibleTabs = tabs.filter(t => t.isVisible);
   
   // Choose responsive columns count based on visible tabs
@@ -45,6 +47,7 @@ const Dashboard: React.FC<DashboardProps> = ({ notes, onDeleteNote, onAddNote, l
             notes={tabNotes} 
             onDelete={onDeleteNote}
             onAdd={onAddNote}
+            onEdit={onEditNote}
             lang={lang}
           />
         );
@@ -60,35 +63,42 @@ const NoteColumn: React.FC<{
   color: string;
   notes: KitchenNote[];
   onDelete: (id: string) => void;
-  onAdd: (note: Omit<KitchenNote, 'id' | 'timestamp'>) => void;
+  onAdd: (note: NewKitchenNote, sourceLang: Language) => Promise<void>;
+  onEdit: (id: string, note: NewKitchenNote, sourceLang: Language) => void;
   lang: Language;
-}> = ({ type, title, iconName, color, notes, onDelete, onAdd, lang }) => {
+}> = ({ type, title, iconName, color, notes, onDelete, onAdd, onEdit, lang }) => {
   const t = translations[lang];
   const [isAdding, setIsAdding] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [content, setContent] = useState('');
   const [qty, setQty] = useState('');
   const [reason, setReason] = useState('');
 
   const colors = colorStyles[color] || colorStyles.blue;
 
-  const handleSave = () => {
-    if (!content.trim()) return;
-    
-    const metadata: any = {};
+  const handleSave = async () => {
+    if (!content.trim() || isSaving) return;
+
+    const metadata: NewKitchenNote['metadata'] = {};
     if (qty) metadata.quantity = qty;
     if (reason) metadata.reason = reason;
     if (type === NoteType.ORDER || type === NoteType.WASTE || type === 'ORDER' || type === 'WASTE') metadata.item = content;
 
-    onAdd({
-      type,
-      content,
-      metadata: Object.keys(metadata).length > 0 ? metadata : undefined
-    });
+    setIsSaving(true);
+    try {
+      await onAdd({
+        type,
+        content,
+        metadata: Object.keys(metadata).length > 0 ? metadata : undefined
+      }, lang);
 
-    setContent('');
-    setQty('');
-    setReason('');
-    setIsAdding(false);
+      setContent('');
+      setQty('');
+      setReason('');
+      setIsAdding(false);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -152,10 +162,11 @@ const NoteColumn: React.FC<{
                 {t.cancelButton}
               </button>
               <button 
-                onClick={handleSave} 
-                className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow-lg transition-all"
+                onClick={handleSave}
+                disabled={isSaving}
+                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow-lg transition-all"
               >
-                {t.saveButton}
+                {isSaving ? '...' : t.saveButton}
               </button>
             </div>
           </div>
@@ -167,7 +178,14 @@ const NoteColumn: React.FC<{
           </div>
         ) : (
           notes.map(note => (
-            <NoteCard key={note.id} note={note} onDelete={() => onDelete(note.id)} lang={lang} />
+            <NoteCard
+              key={note.id}
+              note={note}
+              noteType={type}
+              onDelete={() => onDelete(note.id)}
+              onEdit={onEdit}
+              lang={lang}
+            />
           ))
         )}
       </div>
@@ -175,17 +193,109 @@ const NoteColumn: React.FC<{
   );
 };
 
-const NoteCard: React.FC<{ note: KitchenNote; onDelete: () => void; lang: Language }> = ({ note, onDelete, lang }) => {
+const NoteCard: React.FC<{
+  note: KitchenNote;
+  noteType: string;
+  onDelete: () => void;
+  onEdit: (id: string, note: NewKitchenNote, sourceLang: Language) => void;
+  lang: Language;
+}> = ({ note, noteType, onDelete, onEdit, lang }) => {
   const t = translations[lang];
+  const [isEditing, setIsEditing] = useState(false);
+  const [content, setContent] = useState('');
+  const [qty, setQty] = useState('');
+  const [reason, setReason] = useState('');
+
+  const showQty = noteType === NoteType.WASTE || noteType === NoteType.ORDER || noteType === 'WASTE' || noteType === 'ORDER';
+  const showReason = noteType === NoteType.WASTE || noteType === 'WASTE';
+
+  const startEditing = () => {
+    setContent(getLocalizedText(note.content, lang));
+    setQty(note.metadata?.quantity || '');
+    setReason(getLocalizedText(note.metadata?.reason, lang));
+    setIsEditing(true);
+  };
+
+  const handleSaveEdit = () => {
+    if (!content.trim()) return;
+
+    const metadata: NewKitchenNote['metadata'] = {};
+    if (qty) metadata.quantity = qty;
+    if (reason) metadata.reason = reason;
+    if (showQty) metadata.item = content;
+
+    onEdit(note.id, {
+      type: note.type,
+      content,
+      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+    }, lang);
+
+    setIsEditing(false);
+  };
+
+  if (isEditing) {
+    return (
+      <div className="bg-slate-800 border-2 border-indigo-500/50 p-4 rounded-xl shadow-xl animate-in fade-in duration-200">
+        <input
+          autoFocus
+          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:ring-1 focus:ring-indigo-500 outline-none mb-2"
+          placeholder={t.manualAddPlaceholder}
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && !showReason && !showQty && handleSaveEdit()}
+        />
+
+        {showQty && (
+          <input
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:ring-1 focus:ring-indigo-500 outline-none mb-2"
+            placeholder={t.manualQuantityPlaceholder}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+          />
+        )}
+
+        {showReason && (
+          <input
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:ring-1 focus:ring-indigo-500 outline-none mb-2"
+            placeholder={t.manualReasonPlaceholder}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        )}
+
+        <div className="flex justify-end space-x-2 mt-2">
+          <button
+            onClick={() => setIsEditing(false)}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition-colors"
+          >
+            {t.cancelButton}
+          </button>
+          <button
+            onClick={handleSaveEdit}
+            className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow-lg transition-all"
+          >
+            {t.saveButton}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="group bg-slate-800 border border-slate-700 p-4 rounded-xl shadow-md transition-all hover:border-slate-500 relative flex items-start gap-3 animate-in fade-in zoom-in-95 duration-200">
-      <div className="flex-1 overflow-hidden">
+      <div className="flex-1 overflow-hidden min-w-0">
         <div className="flex justify-between items-start mb-1">
           <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500">
             {new Date(note.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
         </div>
-        <p className="text-slate-200 font-medium text-lg leading-tight capitalize break-words">{note.content}</p>
+        <button
+          type="button"
+          onClick={startEditing}
+          className="text-left w-full text-slate-200 font-medium text-lg leading-tight break-words hover:text-white transition-colors"
+        >
+          {getLocalizedText(note.content, lang)}
+        </button>
         
         {(note.metadata?.quantity || note.metadata?.reason) && (
             <div className="mt-2 flex flex-wrap gap-2">
@@ -205,7 +315,7 @@ const NoteCard: React.FC<{ note: KitchenNote; onDelete: () => void; lang: Langua
                       {t.reasonLabel}
                     </span>
                     <span className="text-slate-400 italic text-xs">
-                      {note.metadata.reason}
+                      {getLocalizedText(note.metadata.reason, lang)}
                     </span>
                   </div>
                 )}
@@ -213,15 +323,26 @@ const NoteCard: React.FC<{ note: KitchenNote; onDelete: () => void; lang: Langua
         )}
       </div>
       
-      <button 
-        onClick={onDelete}
-        className="self-center bg-slate-900 hover:bg-emerald-600/20 text-slate-500 hover:text-emerald-500 p-2.5 rounded-full transition-all border border-slate-700 hover:border-emerald-500/50 shadow-inner shrink-0"
-        title="Oznacz jako zrobione"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-        </svg>
-      </button>
+      <div className="flex flex-col gap-2 shrink-0 self-center">
+        <button
+          onClick={startEditing}
+          className="bg-slate-900 hover:bg-indigo-600/20 text-slate-500 hover:text-indigo-400 p-2 rounded-full transition-all border border-slate-700 hover:border-indigo-500/50"
+          title={t.editButton}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+          </svg>
+        </button>
+        <button 
+          onClick={onDelete}
+          className="bg-slate-900 hover:bg-emerald-600/20 text-slate-500 hover:text-emerald-500 p-2 rounded-full transition-all border border-slate-700 hover:border-emerald-500/50 shadow-inner"
+          title="Oznacz jako zrobione"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+          </svg>
+        </button>
+      </div>
     </div>
   );
 };
