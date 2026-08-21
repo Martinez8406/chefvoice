@@ -34,7 +34,7 @@ const Dashboard: React.FC<DashboardProps> = ({ notes, onDeleteNote, onAddNote, o
     'grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4';
 
   return (
-    <div className={`grid ${gridColsClass} gap-6 h-full pb-32`}>
+    <div className={`grid ${gridColsClass} gap-6 pb-[calc(10rem+env(safe-area-inset-bottom,0px))]`}>
       {visibleTabs.map(tab => {
         const tabNotes = notes.filter(n => n.type === tab.id);
         return (

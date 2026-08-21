@@ -451,7 +451,7 @@ const App: React.FC = () => {
         onToggleHistory={() => setState(p => ({...p, isHistoryView: !p.isHistoryView, isAdminView: false, isSettingsView: false}))}
         onToggleSettings={() => setState(p => ({...p, isSettingsView: !p.isSettingsView, isHistoryView: false, isAdminView: false}))}
       />
-      <main className="flex-1 p-4 md:p-8 overflow-y-auto">
+      <main className="flex-1 p-4 md:p-8 overflow-y-auto overscroll-contain">
         {state.isAdminView ? (
           <AdminPanel whitelist={state.whitelist} onAdd={(e) => setState(p => ({...p, whitelist: [...p.whitelist, e]}))} onRemove={(e) => setState(p => ({...p, whitelist: p.whitelist.filter(x => x !== e)}))} lang={state.language} />
         ) : state.isHistoryView ? (
@@ -470,10 +470,10 @@ const App: React.FC = () => {
       </main>
       
       {!state.isAdminView && !state.isHistoryView && !state.isSettingsView && (
-        <div className={`fixed bottom-0 left-0 right-0 p-6 flex justify-center bg-gradient-to-t from-slate-900 to-transparent pointer-events-none transition-opacity duration-300 ${state.isRecording ? 'opacity-0' : 'opacity-100'}`}>
+        <div className={`fixed bottom-0 left-0 right-0 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 flex justify-center pointer-events-none transition-opacity duration-300 ${state.isRecording ? 'opacity-0' : 'opacity-100'}`}>
           <button 
             onClick={startRecording} 
-            className="w-24 h-24 rounded-full flex items-center justify-center bg-indigo-600 shadow-[0_0_30px_rgba(79,70,229,0.3)] transform hover:scale-105 active:scale-95 pointer-events-auto transition-all"
+            className="w-20 h-20 sm:w-24 sm:h-24 rounded-full flex items-center justify-center bg-indigo-600 shadow-[0_0_30px_rgba(79,70,229,0.45)] ring-4 ring-slate-900/80 transform hover:scale-105 active:scale-95 pointer-events-auto transition-all"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-20a3 3 0 00-3 3v10a3 3 0 006 0V3a3 3 0 00-3-3z" />
