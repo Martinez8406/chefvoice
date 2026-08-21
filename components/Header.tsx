@@ -2,6 +2,7 @@
 import React from 'react';
 import { Language } from '../types';
 import { translations } from '../translations';
+import Logo from './Logo';
 
 interface HeaderProps {
   status: string;
@@ -53,8 +54,10 @@ const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="bg-slate-800 border-b border-slate-700 px-4 py-2 flex flex-wrap items-center justify-end sticky top-0 z-10 shadow-lg gap-4">
-      <div className="flex items-center space-x-3">
+    <header className="bg-slate-800 border-b border-slate-700 px-4 py-2 flex flex-wrap items-center justify-between sticky top-0 z-10 shadow-lg gap-3">
+      <Logo variant="mark" className="shrink-0" imgClassName="h-11 w-auto sm:h-12" />
+
+      <div className="flex items-center space-x-3 ml-auto">
         <button
             onClick={onToggleHistory}
             className={`flex items-center space-x-2 px-4 py-1.5 rounded-full font-bold text-xs uppercase tracking-wider transition-all border ${

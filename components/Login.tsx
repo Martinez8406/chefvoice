@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { supabase, isSupabaseConfigured, getSupabaseDiagnostics } from '../utils/supabase';
 import { Language } from '../types';
 import { translations } from '../translations';
+import Logo from './Logo';
 
 interface LoginProps {
   lang: Language;
@@ -55,10 +56,11 @@ const Login: React.FC<LoginProps> = ({ lang, onLangChange, onDemoLogin }) => {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-950 px-4 relative overflow-hidden transition-colors duration-500">
-      <div className={`absolute top-[-10%] left-[-10%] w-[40%] h-[40%] blur-[120px] rounded-full opacity-20 ${isRegistering ? 'bg-emerald-500' : 'bg-indigo-500'}`}></div>
+      <div className={`absolute top-[-10%] left-[-10%] w-[40%] h-[40%] blur-[120px] rounded-full opacity-20 ${isRegistering ? 'bg-lime-500' : 'bg-lime-400'}`}></div>
 
       <div className="max-w-md w-full z-10">
         <div className="text-center mb-8">
+          <Logo className="mb-4" imgClassName="h-36 sm:h-44 w-auto drop-shadow-[0_0_28px_rgba(163,230,53,0.25)]" />
           <p className="text-slate-400">{isRegistering ? t.registerSubtitle : t.loginSubtitle}</p>
         </div>
 
