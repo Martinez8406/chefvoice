@@ -1,18 +1,7 @@
-import { GoogleGenAI } from '@google/genai';
 import { Language, TabConfig } from '../types';
-import { buildVoiceFunctions, buildSystemInstruction } from './voiceTools';
+import { callGemini } from './geminiApi';
 
-const MODEL = 'gemini-3.5-flash';
-
-const TRANSCRIBE_PROMPT: Record<Language, string> = {
-  pl: 'Przepisz dokładnie słowa kucharza. Zwróć TYLKO czysty tekst, bez komentarzy i formatowania.',
-  en: 'Transcribe exactly what the chef said. Return ONLY plain text, no comments or formatting.',
-  ua: 'Точно перепишіть слова кухаря. Поверніть ЛИШЕ чистий текст, без коментарів.',
-};
-
-function getAiClient(): GoogleGenAI {
-  return new GoogleGenAI({ apiKey: process.env.API_KEY || process.env.GEMINI_API_KEY || '' });
-}
+const MAX_AUDIO_BASE64_CHARS = 3_500_000;
 
 export async function blobToBase64(blob: Blob): Promise<string> {
   const buffer = await blob.arrayBuffer();
@@ -25,20 +14,19 @@ export async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export async function transcribeAudio(blob: Blob, lang: Language): Promise<string> {
-  const ai = getAiClient();
-  const base64Audio = await blobToBase64(blob);
+  const audioBase64 = await blobToBase64(blob);
+  if (audioBase64.length > MAX_AUDIO_BASE64_CHARS) {
+    throw new Error('Recording is too long');
+  }
 
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: [{
-      parts: [
-        { inlineData: { mimeType: blob.type || 'audio/webm', data: base64Audio } },
-        { text: TRANSCRIBE_PROMPT[lang] },
-      ],
-    }],
+  const result = await callGemini<{ text?: string }>({
+    action: 'transcribe',
+    audioBase64,
+    mimeType: blob.type || 'audio/webm',
+    lang,
   });
 
-  return response.text?.trim() || '';
+  return result.text?.trim() || '';
 }
 
 export async function categorizeTranscript(
@@ -48,20 +36,19 @@ export async function categorizeTranscript(
 ): Promise<Array<{ name: string; args: Record<string, string | undefined> }>> {
   if (!transcript.trim()) return [];
 
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: [{
-      parts: [{ text: transcript }],
-    }],
-    config: {
-      systemInstruction: buildSystemInstruction(lang, tabs),
-      tools: [{ functionDeclarations: buildVoiceFunctions(tabs, lang) }],
-    },
+  const result = await callGemini<{
+    functionCalls?: Array<{ name?: string; args?: Record<string, string | undefined> }>;
+  }>({
+    action: 'categorize',
+    transcript,
+    lang,
+    tabs,
   });
 
-  return (response.functionCalls || []).map((fc) => ({
-    name: fc.name,
-    args: fc.args as Record<string, string | undefined>,
-  }));
+  return (result.functionCalls || [])
+    .filter((fc): fc is { name: string; args?: Record<string, string | undefined> } => !!fc.name)
+    .map((fc) => ({
+      name: fc.name,
+      args: fc.args || {},
+    }));
 }

@@ -15,6 +15,8 @@ View your app in AI Studio: https://ai.studio/apps/09d50cad-6e7e-4da7-a12a-61d7c
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+2. Create `.env.local` (never commit it). Set `GEMINI_API_KEY` for the server, plus `SUPABASE_URL` and `SUPABASE_ANON_KEY` for the browser. Do not prefix the Gemini key with `VITE_` — Vite would publish it in the JavaScript bundle.
 3. Run the app:
    `npm run dev`
+
+Voice transcription, note categorization, and translation go through `/api/gemini`. The browser never receives the Gemini key. On Vercel, set `GEMINI_API_KEY` as a server environment variable and redeploy.

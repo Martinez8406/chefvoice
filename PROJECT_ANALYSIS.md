@@ -258,13 +258,14 @@ The **central god component** (~410 lines). Responsibilities:
 
 ### Google Gemini API
 
-- **Client:** `@google/genai` (`GoogleGenAI`)
+- **Client:** browser calls `POST /api/gemini` (no Gemini SDK, no API key)
+- **Server:** `@google/genai` (`GoogleGenAI`) inside the Vercel function
 - **Model:** `gemini-3.5-flash`
-- **Method:** `ai.models.generateContent()`
+- **Method:** `ai.models.generateContent()` on the server
 - **Input:** Base64-encoded audio blob + text prompt `"Przetwórz komendy kucharza."`
 - **Config:** System instruction (language-specific from `translations.ts`) + function declarations
 - **Output:** Function calls parsed and dispatched to `handleFunctionCall()`
-- **API Key:** Injected at build time via Vite `define` from `GEMINI_API_KEY` env var
+- **API Key:** Server-side only. `/api/gemini` reads `GEMINI_API_KEY`. It is not part of the client bundle.
 
 ### Supabase API
 
@@ -390,7 +391,7 @@ The `metadata.json` description mentions "Gemini Live" but the current implement
 
 | Issue | Severity | Details |
 |-------|----------|---------|
-| **API key in client bundle** | Critical | `GEMINI_API_KEY` is injected via Vite `define` into client-side JS — visible to anyone inspecting the bundle |
+| **API key in client bundle** | Fixed | Gemini calls go through `/api/gemini`. `GEMINI_API_KEY` stays on the server. A logged-in Supabase session is required when Supabase is configured. |
 | **Supabase anon key in client** | Expected | Standard for SupLS apps, but requires proper RLS policies (not in repo) |
 | **Hardcoded admin email** | High | `admin@chefvoice.com` — trivial to impersonate in demo mode |
 | **Demo mode bypasses auth** | High | Any email grants full access when Supabase is not configured |
@@ -572,8 +573,8 @@ flowchart TB
     end
 
     MR -->|"audio blob → base64"| APP
-    APP -->|"generateContent<br/>(audio + system prompt + tools)"| GEMINI
-    GEMINI -->|"functionCalls[]"| APP
+    APP -->|"POST /api/gemini"| GEMINI
+    GEMINI -->|"transcript / functionCalls[]"| APP
 
     LOGIN -->|"email + password"| SUPA_AUTH
     APP -->|"getSession / onAuthStateChange"| SUPA_AUTH
