@@ -132,46 +132,39 @@ Data never flows upward through a shared store — only through props and callba
 
 ## 3. AI Request Flow
 
-Gemini is called only from `App.tsx` → `processAudio()`. There is no streaming; audio is sent as a single batch request after recording stops.
+Gemini is called only from the server endpoint `/api/gemini` (`server/gemini.ts`). The browser records audio, then posts it to that endpoint. There is no Gemini Live WebSocket. The Gemini API key is read on the server from `GEMINI_API_KEY` and is not injected into the client bundle.
 
 ```mermaid
 sequenceDiagram
     participant MR as MediaRecorder.onstop
     participant PA as processAudio()
-    participant FR as FileReader
-    participant AI as GoogleGenAI
-    participant HFC as handleFunctionCall()
+    participant API as /api/gemini
+    participant AI as Gemini API
     participant AN as addNote()
 
     MR->>PA: audio Blob
-    PA->>PA: setState(status: 'processing')
-    PA->>FR: readAsDataURL(blob)
-    FR-->>PA: base64 string (strip data-URL prefix)
-    PA->>AI: new GoogleGenAI({ apiKey })
-    PA->>AI: models.generateContent({
-        model: 'gemini-3.5-flash',
-        contents: [audio part + text prompt],
-        config: { systemInstruction, tools: FUNCTIONS }
-    })
-    AI-->>PA: response.functionCalls[]
-    loop each functionCall
-        PA->>HFC: fc.name, fc.args
-        HFC->>AN: mapped KitchenNote fields
-        AN->>AN: Supabase insert OR localStorage fallback
-    end
-    PA->>PA: setState(status: 'idle', isRecording: false)
+    PA->>API: POST transcribe (audio, session token)
+    API->>AI: generateContent with server-side GEMINI_API_KEY
+    AI-->>API: transcript
+    API-->>PA: transcript
+    PA->>API: POST categorize (transcript, tabs)
+    API->>AI: generateContent with tools
+    AI-->>API: functionCalls
+    API-->>PA: functionCalls
+    PA->>AN: mapped notes
+    AN->>AN: Supabase insert OR localStorage fallback
 ```
 
 ### Request payload structure
 
 | Part | Source | Value |
 |------|--------|-------|
-| API key | `process.env.API_KEY` (Vite-injected from `GEMINI_API_KEY`) | Client bundle |
+| API key | `GEMINI_API_KEY` on the server (`/api/gemini`) | Never sent to the browser |
 | Model | Hardcoded | `gemini-3.5-flash` |
-| Audio | `inlineData.mimeType` + `inlineData.data` | Base64 from recorded blob |
-| Text prompt | Hardcoded | `"Przetwórz komendy kucharza."` |
-| System instruction | `translations[state.language].systemInstruction` | Language-specific rules |
-| Tools | `FUNCTIONS` constant in `App.tsx` | 5 function declarations |
+| Audio | `inlineData` inside the server function | Base64 from the recorded blob |
+| Text prompt | `server/gemini.ts` | Transcription prompt, chosen by language |
+| System instruction | `buildSystemInstruction` | Language-specific rules plus custom tabs |
+| Tools | `server/voiceSchema.ts` | Built-in functions plus custom-tab function |
 
 ### Function call → note mapping
 

@@ -10,7 +10,14 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-tests
 *.local
+
+# Secrets. GEMINI_API_KEY belongs in the server environment only.
+.env
+.env.*
+!.env.example
+*.bak
 
 # Editor directories and files
 .vscode/*
