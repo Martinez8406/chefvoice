@@ -8,9 +8,12 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+
+# Build output (Vite, tests, and a generic build directory)
 dist
 dist-ssr
 dist-tests
+build
 *.local
 
 # Secrets. GEMINI_API_KEY belongs in the server environment only.
